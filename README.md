@@ -36,20 +36,25 @@ If the pet is missing, go to **System Settings → Keyboard → Touch Bar Settin
 
 **Tap** to open or focus Claude Desktop, even if the pet is sleeping. **Hold for half a second** to show a heart. You can use the animations without Claude installed.
 
+**Upgrading from 1.2?** Quit Coral, install the new build and recheck **Claude Code alerts** to add question handling. A hook begins with the next matching event. Questions that were already open do not get replayed automatically.
+
 For automatic alerts, open the peach pet in the Mac menu bar → **Coral on the Touch Bar** → **Claude Code alerts**. Start a fresh local session in Claude Desktop's **Code** tab or Claude Code in a terminal. Approve the hook change in Claude if it asks.
 
 - A green check appears for five seconds when Claude Code finishes responding.
-- An exclamation mark appears for permission and input notifications. If Claude is already in front, Coral hops. Tap the pet, switch to Claude or choose **Clear Alert** to dismiss it.
-- Use **Test Alert** and **Test Done** from the menu to preview both signals. The preview sends local events without starting an AI request.
+- An exclamation mark appears as soon as Claude calls `AskUserQuestion` or requests a plan review. It stays visible even with Claude in front. Answer, cancel, tap Coral or choose **Clear Alert** to dismiss it.
+- Permission and elicitation notifications also show an exclamation mark. Switching to Claude clears these ordinary alerts.
+- Use **Test Question**, **Test Alert** and **Test Done** from the menu to preview the signals. The preview sends local events without starting an AI request.
 
 [Claude Code Desktop](https://code.claude.com/docs/en/desktop#shared-configuration) shares user settings with the CLI for local sessions. Regular Claude Chat conversations do not provide these hooks. The integration runs locally. Claude itself still uses its normal service.
 
 ### What changes on your Mac
 
-The switch is off by default. Enabling it adds two [command hooks](https://code.claude.com/docs/en/hooks) to `~/.claude/settings.json` for local Code projects. Coral keeps the first existing settings file as `settings.json.before-coral` in the same folder. Unchecking the switch removes Coral's commands and retains unrelated settings.
+The switch is off by default. Enabling it adds five [command hooks](https://code.claude.com/docs/en/hooks) to `~/.claude/settings.json` for local Code projects. Coral keeps the first existing settings file as `settings.json.before-coral` in the same folder. Unchecking the switch removes Coral's commands and retains unrelated settings.
 
 | Claude Code event | Message sent to Coral |
 | --- | --- |
+| `PreToolUse` for `AskUserQuestion` or `ExitPlanMode` | `coral://question` |
+| `PostToolUse` and `PostToolUseFailure` for the same tools | `coral://answered` |
 | `Stop` | `coral://done` |
 | `Notification` for permission or elicitation prompts | `coral://notify` |
 

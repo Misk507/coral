@@ -17,6 +17,28 @@ import Foundation
     try hooks.setEnabled(true)
     let second = try Data(contentsOf:hooks.settings)
     precondition(first == second)
+    // Simulate an existing 1.2 installation with just Notification and Stop.
+    var legacy = try JSONSerialization.jsonObject(with:first) as! ClaudeHooks.Object
+    var groups = legacy["hooks"] as! ClaudeHooks.Object
+    let questionEvents = ["PreToolUse":"question", "PostToolUse":"answered", "PostToolUseFailure":"answered"]
+    for (event, verb) in questionEvents {
+        let rules = groups.removeValue(forKey:event) as! [ClaudeHooks.Object]
+        precondition(rules.count == 1)
+        let matcher = rules[0]["matcher"] as! String
+        for name in ["AskUserQuestion","ExitPlanMode","Bash","Edit","AskUserQuestionExtra"] {
+            let match = name.range(of:matcher, options:.regularExpression) != nil
+            precondition(match == (name == "AskUserQuestion" || name == "ExitPlanMode"))
+        }
+        let action = (rules[0]["hooks"] as! [ClaudeHooks.Object])[0]
+        precondition(action["command"] as? String == ClaudeHooks.command(verb))
+    }
+    legacy["hooks"] = groups
+    try JSONSerialization.data(withJSONObject:legacy).write(to:hooks.settings)
+    let partial = try hooks.state()
+    precondition(partial == .partial)
+    try hooks.setEnabled(true)
+    let upgraded = try Data(contentsOf:hooks.settings)
+    precondition(upgraded == first)
     let backup = try String(contentsOf:folder.appendingPathComponent("settings.json.before-coral"), encoding:.utf8)
     precondition(backup == custom)
     try hooks.setEnabled(false)
@@ -197,6 +219,9 @@ import Foundation
     precondition(pending.sample(4.2,reduced:false).0.hasPrefix("done"))
     precondition(pending.sample(9.14,reduced:false).0.hasPrefix("done"))
     precondition(pending.sample(9.16,reduced:false).1 == 0)
+    precondition(source.contains("case \"question\": notify("))
+    precondition(source.contains("guard !questionPending, motion.wantsAttention(now)"))
+    precondition(!source.contains("frontmostApplication"))
     print("Passed \(count) transition samples, 10000 delayed frames, sleep and existing app checks.")
  }
 }

@@ -25,6 +25,7 @@ final class CoralApp: NSObject, NSApplicationDelegate {
     /// App to open when Coral is tapped during an alert (nil means Claude Desktop).
     private var attentionTarget: String?
     private var attentionMessage = ""
+    private var questionPending = false
     private var pendingURLs = [URL]()
     private var launched = false
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
@@ -50,6 +51,7 @@ final class CoralApp: NSObject, NSApplicationDelegate {
         add("Open Claude",#selector(openClaude))
         add("Clear Alert",#selector(clearAlert))
         add("Test Alert",#selector(testAlert))
+        add("Test Question",#selector(testQuestion))
         add("Test Done",#selector(testDone))
         add("Jump",#selector(jump))
         add("Show a heart",#selector(heart))
@@ -122,6 +124,9 @@ final class CoralApp: NSObject, NSApplicationDelegate {
         }
         switch (url.host ?? "").lowercased() {
         case "notify": notify(message: value("message"), open: value("open"))
+        case "question": notify(message: "Claude is waiting for your input", open: nil, question: true)
+        case "answered":
+            if questionPending { clearAlert() }
         case "done": done(message: value("message"), open: value("open"))
         case "clear": clearAlert()
         case "hop", "jump": jump()
@@ -136,14 +141,11 @@ final class CoralApp: NSObject, NSApplicationDelegate {
         return raw.unicodeScalars.allSatisfy({ allowed.contains($0) }) ? raw : nil
     }
 
-    private func notify(message: String?, open: String?) {
+    private func notify(message: String?, open: String?, question: Bool = false) {
+        // A delayed permission notification must not replace a pending question.
+        if questionPending && motion.wantsAttention(now) && !question { return }
+        questionPending = question
         let target = cleanBundleID(open)
-        // Already looking at that app: a quick hop is enough.
-        if NSWorkspace.shared.frontmostApplication?.bundleIdentifier == (target ?? claudeID) {
-            motion.tap(now)
-            tick()
-            return
-        }
         attentionTarget = target
         attentionMessage = String((message ?? "Claude needs you").prefix(120))
         motion.callForAttention(now)
@@ -152,6 +154,7 @@ final class CoralApp: NSObject, NSApplicationDelegate {
     }
 
     private func done(message: String?, open: String?) {
+        questionPending = false
         attentionTarget = cleanBundleID(open)
         attentionMessage = String((message ?? "Claude is done").prefix(120))
         motion.celebrate(now)
@@ -176,6 +179,7 @@ final class CoralApp: NSObject, NSApplicationDelegate {
 
     @objc func clearAlert() {
         guard motion.attentionSince != nil || motion.doneUntil != nil else { return }
+        questionPending = false
         motion.clearAttention(now)
         attentionTarget = nil
         attentionMessage = ""
@@ -184,9 +188,10 @@ final class CoralApp: NSObject, NSApplicationDelegate {
     }
 
     @objc func testAlert() { sendTest("notify") }
+    @objc func testQuestion() { sendTest("question") }
 
     @objc func activated(_ note: Notification) {
-        guard motion.wantsAttention(now),
+        guard !questionPending, motion.wantsAttention(now),
               let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
               app.bundleIdentifier == (attentionTarget ?? claudeID) else { return }
         clearAlert()
@@ -255,11 +260,11 @@ final class CoralApp: NSObject, NSApplicationDelegate {
             hookSwitch.state = mode == .on ? .on : .off
             switch mode {
             case .on:
-                hookInfo.stringValue = "Connected for local Code sessions. Start a new session to see alerts. Uncheck to remove Coral’s two hooks."
+                hookInfo.stringValue = "Connected for local Code sessions. Start a new session to see alerts. Uncheck to remove Coral’s hooks."
             case .off:
-                hookInfo.stringValue = "Add two hooks to ~/.claude/settings.json for all local Code projects. Only completion and attention signals reach Coral."
+                hookInfo.stringValue = "Add local hooks to ~/.claude/settings.json for all local Code projects. Only completion and attention signals reach Coral."
             case .partial:
-                hookInfo.stringValue = "One hook is missing. Check this box to reconnect both Claude Code alerts."
+                hookInfo.stringValue = "Update available. Check this box to include questions and plan reviews."
             }
         } catch {
             hookSwitch.isEnabled = false
@@ -288,7 +293,9 @@ final class CoralApp: NSObject, NSApplicationDelegate {
             detail="Coral shows the check mark for five seconds, then goes back to walking. Tap it to open the app."
         } else if motion.wantsAttention(now) {
             line="Waiting: \(attentionMessage)"
-            detail="Tap Coral to open it, or choose Clear Alert in the menu. Coral stops when you switch to that app."
+            detail = questionPending
+                ? "The alert stays visible while you switch apps. Answer in Claude, tap Coral, or choose Clear Alert to dismiss it."
+                : "Tap Coral to open it, or choose Clear Alert in the menu. Coral stops when you switch to that app."
         } else if !attached {
             line="Control Strip unavailable"
             detail="This macOS session does not expose the Touch Bar interface."

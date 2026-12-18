@@ -16,7 +16,12 @@ struct ClaudeHooks {
         settings = directory.appendingPathComponent("settings.json")
     }
 
+    // Questions and plan reviews are tool calls. Notification alone can miss them.
+    static let questionTools = "^(AskUserQuestion|ExitPlanMode)$"
     static let events = [
+        ("PreToolUse", "question", questionTools),
+        ("PostToolUse", "answered", questionTools),
+        ("PostToolUseFailure", "answered", questionTools),
         ("Stop", "done", ""),
         ("Notification", "notify", "^(permission_prompt|elicitation_dialog|elicitation_url_dialog)$")
     ]
