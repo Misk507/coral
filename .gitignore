@@ -1,0 +1,6 @@
+Coral.app/
+Modules/
+Tests
+!Tests.swift
+.DS_Store
+*.zip
