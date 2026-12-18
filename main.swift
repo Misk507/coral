@@ -30,6 +30,25 @@ final class CoralApp: NSObject, NSApplicationDelegate {
     private var launched = false
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
+    // Draw the menu icon separately so the Touch Bar keeps its full-color sprites.
+    private static func menuPet() -> NSImage {
+        let icon = NSImage(size: NSSize(width: 20, height: 16), flipped: false) { _ in
+            let parts = [NSRect(x: 3, y: 4, width: 14, height: 9),
+                         NSRect(x: 1, y: 6, width: 18, height: 3)]
+                + [4, 7, 11, 14].map { NSRect(x: $0, y: 2, width: 2, height: 2) }
+            // A thin dark edge keeps the white silhouette legible on light wallpapers.
+            NSColor.black.withAlphaComponent(0.38).setFill()
+            for part in parts { part.insetBy(dx: -0.5, dy: -0.5).fill() }
+            NSColor.white.setFill()
+            for part in parts { part.fill() }
+            NSColor.black.setFill()
+            for x in [5, 13] { NSRect(x: x, y: 8, width: 2, height: 3).fill() }
+            return true
+        }
+        icon.isTemplate = false
+        return icon
+    }
+
     func applicationDidFinishLaunching(_ note: Notification) {
         for url in Bundle.main.urls(forResourcesWithExtension:"png",subdirectory:nil) ?? [] {
             guard let img = NSImage(contentsOf:url) else {continue}
@@ -38,8 +57,7 @@ final class CoralApp: NSObject, NSApplicationDelegate {
             frames[url.deletingPathExtension().lastPathComponent]=img
         }
         motion.tap(now)
-        menuIcon.button?.image = frames["idle_r"]?.copy() as? NSImage
-        menuIcon.button?.image?.size = NSSize(width:19,height:19)
+        menuIcon.button?.image = Self.menuPet()
         menuIcon.button?.toolTip = "Coral • Touch Bar"
         let menu = NSMenu()
         func add(_ title:String,_ action:Selector,_ key:String="") {
@@ -247,7 +265,7 @@ final class CoralApp: NSObject, NSApplicationDelegate {
         actions.spacing=6
         actions.distribution = .fillProportionally
         place(actions,19,44,382,32)
-        let hint=NSTextField(labelWithString:"Use the peach menu bar icon to reopen this window or quit.")
+        let hint=NSTextField(labelWithString:"Use the white menu bar icon to reopen this window or quit.")
         hint.font = .systemFont(ofSize:12)
         hint.textColor = .secondaryLabelColor
         place(hint,23,15,380,20)
