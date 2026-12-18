@@ -1,65 +1,88 @@
+<div align="center">
+
+<img src="docs/coral.gif" width="216" height="144" alt="Coral walks to the middle, shows an alert and a green check mark, then celebrates with a heart.">
+
 # Coral
 
-A tiny pixel pet that lives in the MacBook Pro Touch Bar's Control Strip.
-Tap it to open (or bring forward) the Claude desktop app. Hold it for a heart.
+A tiny pixel pet for the MacBook Pro Touch Bar. Tap to open Claude. Hold for a heart.
 
-> Coral is an independent hobby project. It is not affiliated with, endorsed by,
-> or sponsored by Anthropic. "Claude" is a trademark of Anthropic, used here only
-> to describe which app Coral opens.
+</div>
 
-## Features
+Coral sits in the Control Strip alongside the usual brightness, volume, mute and Siri controls. Your app shortcuts stay in place. Coral walks, blinks and settles down for a nap after two minutes.
 
-- Lives in the Control Strip, so it stays visible next to each app's own Touch Bar controls
-- **Tap**: opens Claude Desktop, or brings it to the front (works even when Coral is asleep)
-- **Hold** for half a second: a heart, without opening Claude
-- Idles, blinks, walks and falls asleep after two minutes of rest
-- Menu bar icon to show the preview window, trigger reactions or quit
-- Respects Reduce Motion
-- Passes no text or files to Claude; it only launches the app
+| <img src="Art/walk1_r.png" width="48" alt="Walking"> | <img src="Art/alert1_r.png" width="48" alt="Alert"> | <img src="Art/done1_r.png" width="48" alt="Done"> | <img src="Art/happy_r.png" width="48" alt="Heart"> | <img src="Art/sleep1_r.png" width="48" alt="Sleeping"> |
+|:---:|:---:|:---:|:---:|:---:|
+| Walking | Needs you | Done | Long press | Sleeping |
 
-## Requirements
+## Install
 
-- Apple silicon MacBook Pro with a Touch Bar
-- macOS 12 or later
-- Xcode Command Line Tools (`xcode-select --install`) to build
+Use a MacBook Pro with a Touch Bar and macOS 12 or later. Coral builds for your Mac with Apple's Command Line Tools. The app uses only the system frameworks. No MTMR, Homebrew, Python, extra Claude CLI, server or API key is required.
 
-## Build
+1. If you don't already have Apple's build tools, run `xcode-select --install` and wait for installation to finish.
+2. Quit any running copy of Coral using the pet icon in the menu bar.
+3. Run the following in Terminal.
 
 ```sh
-git clone <this repo>
+git clone https://github.com/Misk507/coral.git
 cd coral
-./build.sh
-open Coral.app
+./install.sh
 ```
 
-In **System Settings > Keyboard > Touch Bar Settings**, choose App Controls and turn on
-**Show Control Strip**. If the strip is expanded, collapse it to see Coral.
+The installer builds and tests the app, then opens it from `~/Applications`. To run on sign-in, add that copy to **System Settings → General → Login Items**. For a manual build, run `./build.sh` and open `Coral.app`.
 
-To start Coral automatically, add `Coral.app` in **System Settings > General > Login Items**.
+If the pet is missing, go to **System Settings → Keyboard → Touch Bar Settings**. Choose **App Controls**, enable **Show Control Strip** and collapse the expanded strip. Quit any app that replaces the Touch Bar. Choose **Refresh Control Strip** in Coral's menu.
 
-## Tests
+## Connect Claude locally
+
+**Tap** to open or focus Claude Desktop, even if the pet is sleeping. **Hold for half a second** to show a heart. You can use the animations without Claude installed.
+
+For automatic alerts, open the peach pet in the Mac menu bar → **Coral on the Touch Bar** → **Claude Code alerts**. Start a fresh local session in Claude Desktop's **Code** tab or Claude Code in a terminal. Approve the hook change in Claude if it asks.
+
+- A green check appears for five seconds when Claude Code finishes responding.
+- An exclamation mark appears for permission and input notifications. If Claude is already in front, Coral hops. Tap the pet, switch to Claude or choose **Clear Alert** to dismiss it.
+- Use **Test Alert** and **Test Done** from the menu to preview both signals. The preview sends local events without starting an AI request.
+
+[Claude Code Desktop](https://code.claude.com/docs/en/desktop#shared-configuration) shares user settings with the CLI for local sessions. Regular Claude Chat conversations do not provide these hooks. The integration runs locally. Claude itself still uses its normal service.
+
+### What changes on your Mac
+
+The switch is off by default. Enabling it adds two [command hooks](https://code.claude.com/docs/en/hooks) to `~/.claude/settings.json` for local Code projects. Coral keeps the first existing settings file as `settings.json.before-coral` in the same folder. Unchecking the switch removes Coral's commands and retains unrelated settings.
+
+| Claude Code event | Message sent to Coral |
+| --- | --- |
+| `Stop` | `coral://done` |
+| `Notification` for permission or elicitation prompts | `coral://notify` |
+
+The hooks use Apple's `/usr/bin/open` and discard standard input. They never send prompts, replies, file paths or API keys to Coral. Coral makes no network calls. The local URL scheme can also be triggered by other apps, so treat alerts as visual cues. They cannot grant Claude permissions.
+
+## Optional scripting
+
+The included `coral` command works from this folder without installation.
 
 ```sh
-swiftc Motion.swift Tests.swift -o Tests && ./Tests
+./coral notify "Ready for review"
+./coral done "Build finished"
+./coral notify --here "Return to this terminal"
+./coral notify --open com.apple.Mail "Check Mail"
+./coral clear
+./coral hop
+./coral heart
 ```
 
-## Layout
+A custom alert can set a bundle ID for the next tap. By default, taps open Claude Desktop. To stop using Coral, uncheck **Claude Code alerts**, remove Coral from Login Items, quit it, and move the app to the Trash.
 
-| File | What it does |
+## Development
+
+Run `./test.sh` for animation and settings tests. Tests use temporary configuration files. Run `./build.sh` to build the app without installing it.
+
+| Source | Purpose |
 | --- | --- |
-| `main.swift` | App, Touch Bar item, menu bar icon, preview window, opening Claude |
-| `Motion.swift` | Animation timing and reactions |
-| `Strip.h` | Bridge to the Control Strip |
-| `Art/` | 48x48 pixel animation frames |
-| `AppIcon.icns` | App icon |
+| [Motion.swift](Motion.swift) | Walking, reactions, sleep and interrupted transitions |
+| [ClaudeHooks.swift](ClaudeHooks.swift) | Local hook configuration and removal |
+| [main.swift](main.swift) | Touch Bar, menu, preview and URL handling |
+| [Strip.h](Strip.h) | System Control Strip bridge |
+| [Art](Art) | 48 × 48 pixel sprites |
 
-## Caveats
+Coral uses undocumented macOS Control Strip interfaces that can change in system updates. Builds are locally signed and unnotarized. The graphics above use the actual animation frames. The GIF is an enlarged preview.
 
-Coral uses undocumented macOS Control Strip interfaces (`DFRFoundation`). It may stop
-working after a macOS update, and it can't be distributed through the Mac App Store.
-Builds are signed locally (ad hoc) and not notarized, so a downloaded build will be
-blocked by Gatekeeper; build from source, or right-click the app and choose Open.
-
-## License
-
-MIT, see [LICENSE](LICENSE).
+[MIT license](LICENSE). Independent project, unaffiliated with Anthropic or Apple.

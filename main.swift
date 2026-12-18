@@ -6,10 +6,13 @@ final class CoralApp: NSObject, NSApplicationDelegate {
     private lazy var pet = NSCustomTouchBarItem(identifier: id)
     private let button = NSButton(frame: NSRect(x:0,y:0,width:40,height:30))
     private let menuIcon = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    private let panel = NSWindow(contentRect: NSRect(x:0,y:0,width:420,height:266), styleMask:[.titled,.closable], backing:.buffered, defer:false)
+    private let panel = NSWindow(contentRect: NSRect(x:0,y:0,width:420,height:338), styleMask:[.titled,.closable], backing:.buffered, defer:false)
     private let state = NSTextField(labelWithString:"Connecting to the Control Strip…")
     private let info = NSTextField(wrappingLabelWithString:"")
     private let preview = NSImageView()
+    private let hooks = ClaudeHooks()
+    private let hookSwitch = NSButton(checkboxWithTitle:"Claude Code alerts",target:nil,action:nil)
+    private let hookInfo = NSTextField(wrappingLabelWithString:"")
     private var attached = false
     private var frames = [String:NSImage]()
     private var rendered = [String:NSImage]()
@@ -18,6 +21,12 @@ final class CoralApp: NSObject, NSApplicationDelegate {
     private var lastKey = ""
     private var checkedAt = 0.0
     private var ignoreUntil: TimeInterval = 0
+    private let claudeID = "com.anthropic.claudefordesktop"
+    /// App to open when Coral is tapped during an alert (nil means Claude Desktop).
+    private var attentionTarget: String?
+    private var attentionMessage = ""
+    private var pendingURLs = [URL]()
+    private var launched = false
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     func applicationDidFinishLaunching(_ note: Notification) {
@@ -39,6 +48,9 @@ final class CoralApp: NSObject, NSApplicationDelegate {
         add("Coral on the Touch Bar",#selector(showWindow))
         menu.addItem(.separator())
         add("Open Claude",#selector(openClaude))
+        add("Clear Alert",#selector(clearAlert))
+        add("Test Alert",#selector(testAlert))
+        add("Test Done",#selector(testDone))
         add("Jump",#selector(jump))
         add("Show a heart",#selector(heart))
         add("Refresh Control Strip",#selector(reconnect))
@@ -81,6 +93,113 @@ final class CoralApp: NSObject, NSApplicationDelegate {
         RunLoop.main.add(timer,forMode:.common)
         self.timer=timer
         NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(woke(_:)),name:NSWorkspace.didWakeNotification,object:nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(activated(_:)),name:NSWorkspace.didActivateApplicationNotification,object:nil)
+        launched = true
+        let waiting = pendingURLs
+        pendingURLs = []
+        for url in waiting { handle(url) }
+    }
+
+    // MARK: coral:// messages
+    // coral://notify?message=Claude%20is%20done&open=com.apple.Terminal
+    // coral://clear   coral://hop   coral://heart
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        if launched {
+            for url in urls { handle(url) }
+        } else {
+            pendingURLs += urls
+        }
+    }
+
+    private func handle(_ url: URL) {
+        guard url.scheme?.lowercased() == "coral" else { return }
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func value(_ key: String) -> String? {
+            guard let item = items.first(where: { $0.name == key }),
+                  let text = item.value, !text.isEmpty else { return nil }
+            return text
+        }
+        switch (url.host ?? "").lowercased() {
+        case "notify": notify(message: value("message"), open: value("open"))
+        case "done": done(message: value("message"), open: value("open"))
+        case "clear": clearAlert()
+        case "hop", "jump": jump()
+        case "heart": heart()
+        default: break
+        }
+    }
+
+    private func cleanBundleID(_ raw: String?) -> String? {
+        guard let raw, raw.count <= 200 else { return nil }
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: ".-_"))
+        return raw.unicodeScalars.allSatisfy({ allowed.contains($0) }) ? raw : nil
+    }
+
+    private func notify(message: String?, open: String?) {
+        let target = cleanBundleID(open)
+        // Already looking at that app: a quick hop is enough.
+        if NSWorkspace.shared.frontmostApplication?.bundleIdentifier == (target ?? claudeID) {
+            motion.tap(now)
+            tick()
+            return
+        }
+        attentionTarget = target
+        attentionMessage = String((message ?? "Claude needs you").prefix(120))
+        motion.callForAttention(now)
+        updateLabel()
+        tick()
+    }
+
+    private func done(message: String?, open: String?) {
+        attentionTarget = cleanBundleID(open)
+        attentionMessage = String((message ?? "Claude is done").prefix(120))
+        motion.celebrate(now)
+        updateLabel()
+        tick()
+    }
+
+    @objc func testDone() { sendTest("done") }
+
+    // Exercise the same local URL delivery used by Claude Code.
+    private func sendTest(_ verb: String) {
+        guard let url = URL(string:"coral://" + verb) else { return }
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = false
+        NSWorkspace.shared.open([url], withApplicationAt:Bundle.main.bundleURL, configuration:config) {
+            [weak self] _, error in
+            if let error {
+                DispatchQueue.main.async { self?.showClaudeError(error.localizedDescription) }
+            }
+        }
+    }
+
+    @objc func clearAlert() {
+        guard motion.attentionSince != nil || motion.doneUntil != nil else { return }
+        motion.clearAttention(now)
+        attentionTarget = nil
+        attentionMessage = ""
+        updateLabel()
+        tick()
+    }
+
+    @objc func testAlert() { sendTest("notify") }
+
+    @objc func activated(_ note: Notification) {
+        guard motion.wantsAttention(now),
+              let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              app.bundleIdentifier == (attentionTarget ?? claudeID) else { return }
+        clearAlert()
+    }
+
+    private func updateLabel() {
+        if motion.wantsAttention(now) || motion.showingDone(now) {
+            button.setAccessibilityLabel("Coral: \(attentionMessage). Tap to open it.")
+            menuIcon.button?.toolTip = "Coral • \(attentionMessage)"
+        } else {
+            button.setAccessibilityLabel("Coral. Tap to open Claude, hold for a heart.")
+            menuIcon.button?.toolTip = "Coral • Touch Bar"
+        }
     }
 
     private func buildWindow() {
@@ -96,18 +215,24 @@ final class CoralApp: NSObject, NSApplicationDelegate {
         bar.wantsLayer=true
         bar.layer?.backgroundColor=NSColor.black.cgColor
         bar.layer?.cornerRadius=9
-        place(bar,22,189,68,54)
+        place(bar,22,261,68,54)
         preview.frame=NSRect(x:4,y:4,width:60,height:46)
         preview.imageScaling = .scaleProportionallyUpOrDown
         bar.addSubview(preview)
         let title = NSTextField(labelWithString:"Coral")
         title.font = .systemFont(ofSize:22,weight:.bold)
-        place(title,104,215,295,29)
+        place(title,104,287,295,29)
         state.font = .systemFont(ofSize:13,weight:.medium)
-        place(state,105,191,303,21)
+        place(state,105,263,303,21)
         info.textColor = .secondaryLabelColor
         info.font = .systemFont(ofSize:13)
-        place(info,23,101,376,76)
+        place(info,23,194,376,60)
+        hookSwitch.target = self
+        hookSwitch.action = #selector(toggleHooks)
+        place(hookSwitch,22,157,376,25)
+        hookInfo.font = .systemFont(ofSize:12)
+        hookInfo.textColor = .secondaryLabelColor
+        place(hookInfo,24,85,374,66)
         let actions=NSStackView(views:[
             NSButton(title:"Open Claude",target:self,action:#selector(openClaude)),
             NSButton(title:"Heart",target:self,action:#selector(heart)),
@@ -123,13 +248,48 @@ final class CoralApp: NSObject, NSApplicationDelegate {
         place(hint,23,15,380,20)
     }
 
+    private func refreshHooks() {
+        do {
+            let mode = try hooks.state()
+            hookSwitch.isEnabled = true
+            hookSwitch.state = mode == .on ? .on : .off
+            switch mode {
+            case .on:
+                hookInfo.stringValue = "Connected for local Code sessions. Start a new session to see alerts. Uncheck to remove Coral’s two hooks."
+            case .off:
+                hookInfo.stringValue = "Add two hooks to ~/.claude/settings.json for all local Code projects. Only completion and attention signals reach Coral."
+            case .partial:
+                hookInfo.stringValue = "One hook is missing. Check this box to reconnect both Claude Code alerts."
+            }
+        } catch {
+            hookSwitch.isEnabled = false
+            hookInfo.stringValue = error.localizedDescription
+        }
+    }
+    @objc private func toggleHooks() {
+        do { try hooks.setEnabled(hookSwitch.state == .on) }
+        catch {
+            let alert = NSAlert()
+            alert.messageText = "Couldn’t update Claude Code alerts"
+            alert.informativeText = error.localizedDescription
+            alert.runModal()
+        }
+        refreshHooks()
+    }
+
     private func status() {
         let visible = pet.isVisible
         let connected = button.window != nil
         let running = !NSRunningApplication.runningApplications(withBundleIdentifier:"Toxblh.MTMR").isEmpty
         let line: String
         let detail: String
-        if !attached {
+        if motion.showingDone(now) {
+            line="Done: \(attentionMessage)"
+            detail="Coral shows the check mark for five seconds, then goes back to walking. Tap it to open the app."
+        } else if motion.wantsAttention(now) {
+            line="Waiting: \(attentionMessage)"
+            detail="Tap Coral to open it, or choose Clear Alert in the menu. Coral stops when you switch to that app."
+        } else if !attached {
             line="Control Strip unavailable"
             detail="This macOS session does not expose the Touch Bar interface."
         } else if running {
@@ -147,8 +307,12 @@ final class CoralApp: NSObject, NSApplicationDelegate {
     }
 
     private func tick() {
+        if motion.attentionSince != nil && !motion.wantsAttention(now) { clearAlert(); return }
+        if motion.expireDone(now) {
+            updateLabel()
+        }
         if panel.isVisible && now - checkedAt > 0.8 { status(); checkedAt=now }
-        let (name,offset)=motion.sample(now,reduced:NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        let (name,offset)=motion.displayFrame(now,reduced:NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         let key=name+String(offset)
         if key==lastKey {return}
         guard let source=frames[name] else {return}
@@ -167,6 +331,7 @@ final class CoralApp: NSObject, NSApplicationDelegate {
         switch sender.state {
         case .began:
             ignoreUntil = .infinity
+            clearAlert()
             heart()
         case .ended, .cancelled:
             ignoreUntil = now + 0.18
@@ -184,16 +349,27 @@ final class CoralApp: NSObject, NSApplicationDelegate {
 
     @objc func openClaude() {
         guard now >= ignoreUntil else { return }
+        let alerting = motion.wantsAttention(now) || motion.showingDone(now)
+        let other = alerting ? attentionTarget : nil
+        clearAlert()
         jump()
         let workspace = NSWorkspace.shared
-        let bundleID = "com.anthropic.claudefordesktop"
+        if let other, let url = workspace.urlForApplication(withBundleIdentifier: other) {
+            launch(url)
+            return
+        }
         let installed = URL(fileURLWithPath: "/Applications/Claude.app", isDirectory: true)
-        let target = Bundle(url: installed)?.bundleIdentifier == bundleID
-            ? installed : workspace.urlForApplication(withBundleIdentifier: bundleID)
+        let target = Bundle(url: installed)?.bundleIdentifier == claudeID
+            ? installed : workspace.urlForApplication(withBundleIdentifier: claudeID)
         guard let target else {
             showClaudeError("Claude Desktop could not be found on this Mac.")
             return
         }
+        launch(target)
+    }
+
+    private func launch(_ target: URL) {
+        let workspace = NSWorkspace.shared
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
         config.createsNewApplicationInstance = false
@@ -224,7 +400,7 @@ final class CoralApp: NSObject, NSApplicationDelegate {
             attached=false
         }
     }
-    @objc func showWindow(){ status(); panel.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true) }
+    @objc func showWindow(){ refreshHooks(); status(); panel.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true) }
     @objc func hidePanel(){ panel.orderOut(nil) }
     @objc func quit(){NSApp.terminate(nil)}
     func applicationWillTerminate(_ n:Notification){timer?.invalidate(); detach()}

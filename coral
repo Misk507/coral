@@ -1,0 +1,64 @@
+#!/bin/bash
+# coral — poke the Coral Touch Bar pet from a script, a terminal or a Claude Code hook.
+#
+#   coral notify [--here | --open BUNDLE_ID] [MESSAGE]   show "!" until you look
+#   coral done   [--here | --open BUNDLE_ID] [MESSAGE]   check mark for 5 seconds
+#   coral clear                                          clear the alert
+#   coral hop | coral heart                              quick reactions
+#
+# --here     tapping Coral opens the app this command runs in (Terminal, iTerm, VS Code…)
+# --open ID  tapping Coral opens that app, e.g. --open com.apple.Terminal
+# Without either, tapping Coral opens the Claude desktop app.
+set -u
+
+encode() {
+    local LC_ALL=C s=$1 out="" c i
+    for (( i = 0; i < ${#s}; i++ )); do
+        c=${s:i:1}
+        case $c in
+            [A-Za-z0-9.~_-]) out+=$c ;;
+            *) printf -v c '%%%02X' "'$c"; out+=$c ;;
+        esac
+    done
+    printf '%s' "$out"
+}
+
+# The app hosting this shell. macOS sets __CFBundleIdentifier for processes started
+# from an app; TERM_PROGRAM covers terminals that don't pass it through.
+here_app() {
+    if [[ -n ${__CFBundleIdentifier:-} && $__CFBundleIdentifier != local.Coral.ControlStrip ]]; then
+        printf '%s' "$__CFBundleIdentifier"; return
+    fi
+    case ${TERM_PROGRAM:-} in
+        Apple_Terminal) printf com.apple.Terminal ;;
+        iTerm.app) printf com.googlecode.iterm2 ;;
+        vscode) printf com.microsoft.VSCode ;;
+        WarpTerminal) printf dev.warp.Warp-Stable ;;
+        ghostty) printf com.mitchellh.ghostty ;;
+        WezTerm) printf com.github.wez.wezterm ;;
+        Hyper) printf co.zeit.hyper ;;
+        tmux) printf '' ;;
+    esac
+}
+
+send() { /usr/bin/open -g -b local.Coral.ControlStrip "coral://$1" 2>/dev/null || { echo "coral: couldn't reach Coral.app. Is it installed?" >&2; exit 1; }; }
+
+cmd=${1:-help}; shift || true
+case $cmd in
+    notify|done)
+        target=""
+        while [[ $# -gt 0 ]]; do
+            case $1 in
+                --here) target=$(here_app); shift ;;
+                --open) target=${2:-}; shift 2 || shift ;;
+                --) shift; break ;;
+                *) break ;;
+            esac
+        done
+        if [[ $cmd == done ]]; then message=${*:-Claude is done}; else message=${*:-Claude needs you}; fi
+        query="message=$(encode "$message")"
+        [[ -n $target ]] && query+="&open=$(encode "$target")"
+        send "$cmd?$query" ;;
+    clear|hop|heart) send "$cmd" ;;
+    *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; [[ $cmd == help || $cmd == -h || $cmd == --help ]] ;;
+esac

@@ -4,3 +4,10 @@ Tests
 !Tests.swift
 .DS_Store
 *.zip
+install.log
+*.before-coral
+
+.claude/
+.env*
+*.log
+*.before-coral*
